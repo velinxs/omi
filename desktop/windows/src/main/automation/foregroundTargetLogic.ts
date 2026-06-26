@@ -1,4 +1,7 @@
-import { basename } from 'path'
+// win32.basename treats BOTH / and \ as separators, so exe-path comparison is
+// correct on Linux too (posix basename would not split Windows-style paths).
+import { win32 } from 'path'
+const basename = win32.basename
 
 // Pure target-selection logic, split out from foregroundTarget.ts (which pulls
 // in electron + native koffi) so it can be unit-tested under node Vitest.
