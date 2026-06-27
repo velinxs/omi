@@ -21,6 +21,8 @@ import type {
 
 const omi: OmiBridgeApi = {
   getCaptureSources: () => ipcRenderer.invoke('capture:getSources'),
+  captureGetTarget: () => ipcRenderer.invoke('capture:getTarget'),
+  captureSetTarget: (t) => ipcRenderer.invoke('capture:setTarget', t),
   remapConversationId: (fromId: string, toId: string) =>
     ipcRenderer.invoke('db:remapConversationId', fromId, toId),
   insertLocalConversation: (c: LocalConversation) =>

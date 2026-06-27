@@ -4,6 +4,16 @@ export type CaptureSource = {
   thumbnailDataUrl: string
 }
 
+/** What the on-demand "what's on my screen" read captures.
+ * - desktop: the primary screen (default; legacy behavior)
+ * - display: a specific monitor by desktopCapturer source id ("screen:...")
+ * - window:  a specific window by desktopCapturer source id ("window:...")
+ * - focused: whichever window is focused at read time (resolved by title) */
+export type CaptureTarget = {
+  mode: 'desktop' | 'display' | 'window' | 'focused'
+  id?: string
+}
+
 export type TranscriptSegment = {
   text: string
   isFinal: boolean
@@ -144,6 +154,8 @@ export type OverlayVisibility = { open: boolean; active: boolean }
 
 export type OmiBridgeApi = {
   getCaptureSources: () => Promise<CaptureSource[]>
+  captureGetTarget: () => Promise<CaptureTarget>
+  captureSetTarget: (t: CaptureTarget) => Promise<CaptureTarget>
   remapConversationId: (fromId: string, toId: string) => Promise<number>
   insertLocalConversation: (c: LocalConversation) => Promise<void>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>

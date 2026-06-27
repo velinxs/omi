@@ -8,8 +8,22 @@ import { getPreferences, setPreferences } from '../../../lib/preferences'
 import type {
   RewindSettings,
   ScreenSynthState,
-  InsightSettings
+  InsightSettings,
+  CaptureSource,
+  CaptureTarget
 } from '../../../../../shared/types'
+
+// Encode/decode a CaptureTarget as a <select> option value. ids may contain ':'
+// (e.g. "screen:0:0"), so we split on the first '|' only.
+function targetKey(t: CaptureTarget): string {
+  return t.mode === 'display' || t.mode === 'window' ? `${t.mode}|${t.id ?? ''}` : `${t.mode}|`
+}
+function parseTargetKey(k: string): CaptureTarget {
+  const i = k.indexOf('|')
+  const mode = k.slice(0, i) as CaptureTarget['mode']
+  const id = k.slice(i + 1)
+  return mode === 'display' || mode === 'window' ? { mode, id } : { mode }
+}
 
 // Preset cadences offered for proactive insights (minutes). Each run is a Gemini
 // call via Omi's proxy, so longer intervals mean less backend cost.
@@ -20,6 +34,12 @@ export function RewindTab(): React.JSX.Element {
   const [screenSynth, setScreenSynth] = useState<ScreenSynthState | null>(null)
   const [insight, setInsight] = useState<InsightSettings | null>(null)
   const [newExcluded, setNewExcluded] = useState('')
+  const [capSources, setCapSources] = useState<CaptureSource[]>([])
+  const [capTarget, setCapTarget] = useState<CaptureTarget>({ mode: 'desktop' })
+  const changeCapTarget = (t: CaptureTarget): void => {
+    setCapTarget(t) // optimistic
+    void window.omi.captureSetTarget(t).then(setCapTarget)
+  }
   const [continuousRec, setContinuousRec] = useState<boolean>(
     () => !!getPreferences().continuousRecording
   )
@@ -40,6 +60,8 @@ export function RewindTab(): React.JSX.Element {
     void window.omi.rewindGetSettings().then(setRewind)
     void window.omi.screenSynthGetState().then(setScreenSynth)
     void window.omi.insightGetSettings().then(setInsight)
+    void window.omi.captureGetTarget().then(setCapTarget)
+    void window.omi.getCaptureSources().then(setCapSources)
   }, [])
 
   const saveRewind = (next: RewindSettings): void => {
@@ -127,6 +149,36 @@ export function RewindTab(): React.JSX.Element {
             disabled={!rewind}
             label="Capture my screen"
           />
+        }
+      />
+      <SettingRow
+        icon={Monitor}
+        title="Screen source"
+        subtitle="What “what’s on my screen?” reads — the whole desktop, a specific monitor, a single window, or whichever window is focused."
+        keywords="screen source capture monitor window focused display ocr"
+        control={
+          <select
+            value={targetKey(capTarget)}
+            onChange={(e) => changeCapTarget(parseTargetKey(e.target.value))}
+            className="max-w-[14rem] truncate rounded-md bg-white/10 px-2 py-1.5 text-sm text-white focus:outline-none"
+          >
+            <option value="desktop|" className="bg-neutral-900">Whole desktop</option>
+            <option value="focused|" className="bg-neutral-900">Focused window</option>
+            {capSources
+              .filter((s) => s.id.startsWith('screen:'))
+              .map((s, i) => (
+                <option key={s.id} value={`display|${s.id}`} className="bg-neutral-900">
+                  {s.name || `Monitor ${i + 1}`}
+                </option>
+              ))}
+            {capSources
+              .filter((s) => s.id.startsWith('window:'))
+              .map((s) => (
+                <option key={s.id} value={`window|${s.id}`} className="bg-neutral-900">
+                  {s.name}
+                </option>
+              ))}
+          </select>
         }
       />
       <SettingRow

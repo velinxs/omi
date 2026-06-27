@@ -4,23 +4,52 @@ import { helperProcess } from '../ocr/helperProcess'
 import { getPrimarySourceId } from '../rewind/sourceId'
 import { getCurrentScreen, screenCacheFresh } from '../rewind/currentScreen'
 import { latestRewindFrame } from './db'
+import { getCaptureTarget, setCaptureTarget } from '../screen/captureTarget'
+import { getForegroundWindowTitle } from '../usage/nativeForeground'
+import type { CaptureTarget } from '../../shared/types'
 
 // Overall cap for a single read. The fast path (latest Rewind frame) is near-
 // instant; this is the backstop for the desktopCapturer fallback so a wedged
 // capture can never hang the chat send.
 const READ_TIMEOUT_MS = 4500
+const THUMB = { width: 1920, height: 1080 }
 
-// Last-resort: capture the primary screen via desktopCapturer and OCR it. Slow
-// (getSources can take seconds) and would include Omi's own window, so it's only
-// used when Rewind has no frame yet (capture just enabled / disabled).
-async function desktopCapturerOcr(): Promise<string> {
+// Resolve the user-chosen capture source (a specific window/monitor, the focused
+// window, or the whole desktop) to a desktopCapturer source. Falls back to the
+// primary screen when a targeted source has vanished or none was chosen.
+async function resolveTargetSource(
+  target: CaptureTarget
+): Promise<Electron.DesktopCapturerSource | null> {
+  if (target.mode === 'window' && target.id) {
+    const wins = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: THUMB })
+    const w = wins.find((s) => s.id === target.id)
+    if (w) return w
+  } else if (target.mode === 'focused') {
+    const title = getForegroundWindowTitle()
+    if (title) {
+      const wins = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: THUMB })
+      const w =
+        wins.find((s) => s.name === title) ??
+        wins.find((s) => s.name && (title.includes(s.name) || s.name.includes(title)))
+      if (w) return w
+    }
+  } else if (target.mode === 'display' && target.id) {
+    const screens = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: THUMB })
+    const d = screens.find((s) => s.id === target.id)
+    if (d) return d
+  }
+  // Fallback: primary screen (also the 'desktop' default).
+  const primaryId = await getPrimarySourceId().catch(() => null)
+  const screens = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: THUMB })
+  return (primaryId ? screens.find((s) => s.id === primaryId) : undefined) ?? screens[0] ?? null
+}
+
+// Capture the chosen target via desktopCapturer and OCR it. Slow (getSources can
+// take seconds); used as the cold-start fallback for the default whole-desktop
+// target, and as the PRIMARY path whenever a specific window/monitor is chosen.
+async function captureTargetOcr(): Promise<string> {
   try {
-    const primaryId = await getPrimarySourceId().catch(() => null)
-    const sources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: { width: 1920, height: 1080 }
-    })
-    const source = (primaryId ? sources.find((s) => s.id === primaryId) : undefined) ?? sources[0]
+    const source = await resolveTargetSource(getCaptureTarget())
     if (!source || source.thumbnail.isEmpty()) return ''
     const res = await helperProcess.ocr(source.thumbnail.toJPEG(80))
     return res.ok ? res.fullText : ''
@@ -36,6 +65,16 @@ async function desktopCapturerOcr(): Promise<string> {
 // enabled / app just started): the latest stored frame's OCR, then a one-off
 // desktopCapturer grab as a last resort.
 async function readScreenText(): Promise<string> {
+  // When the user has chosen a specific window/monitor (or "focused window"),
+  // honor it LIVE: bypass the whole-desktop Rewind cache and capture the target
+  // directly, so "what's on my screen" reflects the selected source.
+  const target = getCaptureTarget()
+  if (target.mode !== 'desktop') {
+    const text = await captureTargetOcr()
+    console.log(`[screen:readNow] targeted capture (${target.mode}) ${text.length} chars`)
+    return text
+  }
+
   const cached = getCurrentScreen()
   if (cached.text && cached.text.trim() && screenCacheFresh(Date.now())) {
     console.log(
@@ -69,7 +108,7 @@ async function readScreenText(): Promise<string> {
     }
   }
   // No usable Rewind frame at all (capture off / just started) — last resort.
-  const text = await desktopCapturerOcr()
+  const text = await captureTargetOcr()
   console.log(`[screen:readNow] cold cache; desktopCapturer fallback ${text.length} chars`)
   return text
 }
@@ -81,4 +120,6 @@ export function registerScreenHandlers(): void {
       new Promise<string>((resolve) => setTimeout(() => resolve(''), READ_TIMEOUT_MS))
     ])
   )
+  ipcMain.handle('capture:getTarget', async () => getCaptureTarget())
+  ipcMain.handle('capture:setTarget', async (_e, t: CaptureTarget) => setCaptureTarget(t))
 }
